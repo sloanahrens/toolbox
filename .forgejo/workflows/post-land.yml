@@ -1,0 +1,16 @@
+# The post-land check for this rig: it runs on every push to main, and its
+# result is the status the town reads for main. The workflow name and the job
+# key are the status context, "post-land / check (push)": renaming either one
+# orphans the rig setting merge_queue.post_land_status_context. No secrets, no
+# network beyond the module proxy the runner already uses.
+name: post-land
+on:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ci-base
+    steps:
+      - uses: actions/checkout@v4
+      - run: make gate
