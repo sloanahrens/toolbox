@@ -15,15 +15,15 @@ const skillText = `## Judgment calls you hold
 I hold them.
 SIGQUIT
 UNPARKED
-PARKED by Sloan
-never print
-Sloan's explicit approval
+PARKED by the operator
+the operator's explicit approval
 Updated 2026-11-11
 `
 
 const (
 	stateDir     = "/state"
 	baselineFile = "/state/skill-protected.sha"
+	phrasesFile  = "/state/skill-drift-protected.txt"
 )
 
 // fakeFS is an in-memory filesystem: files holds the contents (writes land
@@ -90,6 +90,7 @@ func TestRunPrintsTheReport(t *testing.T) {
 	}
 	for _, want := range []string{
 		"SKILL-DRIFT SIZE ",
+		"SKILL-DRIFT PROTECTED phrases file seeded at " + phrasesFile + " (4 phrases)",
 		"SKILL-DRIFT PROTECTED baseline written from the current file for 'Judgment calls you hold'",
 		"SKILL-DRIFT FACTS seat cap ok (6)",
 		"SKILL-DRIFT TRIM biggest sections: ",
@@ -104,10 +105,16 @@ func TestRunPrintsTheReport(t *testing.T) {
 	if _, ok := files.files[baselineFile]; !ok {
 		t.Fatalf("baseline not written through the filesystem at %s", baselineFile)
 	}
+	if _, ok := files.files[phrasesFile]; !ok {
+		t.Fatalf("phrases file not seeded through the filesystem at %s", phrasesFile)
+	}
 
 	code, out, errOut = runCommand(t, reportArgs(stateDir), nil, goodHome, files)
-	if code != exitOK || !strings.Contains(out, "SKILL-DRIFT PROTECTED ok (6 phrases, section hash unchanged)") {
+	if code != exitOK || !strings.Contains(out, "SKILL-DRIFT PROTECTED ok (4 phrases, section hash unchanged)") {
 		t.Fatalf("second run: exit = %d, stdout = %q, stderr = %q", code, out, errOut)
+	}
+	if strings.Contains(out, "phrases file seeded at") {
+		t.Fatalf("second run = %q, want the seeding reported once", out)
 	}
 }
 
@@ -185,6 +192,76 @@ func TestRunReportsBaselineFailuresAsUnchecked(t *testing.T) {
 				t.Fatalf("stdout = %q, want it to contain %q", out, c.want)
 			}
 		})
+	}
+}
+
+func TestRunAcceptBaselineRewritesTheSectionHash(t *testing.T) {
+	files := testFiles()
+	if code, out, errOut := runCommand(t, reportArgs(stateDir), nil, goodHome, files); code != exitOK {
+		t.Fatalf("seed run: exit = %d, stdout = %q, stderr = %q", code, out, errOut)
+	}
+	before := files.files[baselineFile]
+	files.files["/skill.md"] = strings.Replace(skillText, "I hold them.", "I hold them, and one more.", 1)
+
+	code, out, errOut := runCommand(t, reportArgs(stateDir), nil, goodHome, files)
+	if code != exitOK || !strings.Contains(out, "SKILL-DRIFT PROTECTED CHANGED:") {
+		t.Fatalf("changed run: exit = %d, stdout = %q, stderr = %q, want a CHANGED line", code, out, errOut)
+	}
+
+	acceptArgs := append(reportArgs(stateDir), "--accept-baseline")
+	code, out, errOut = runCommand(t, acceptArgs, nil, goodHome, files)
+	want := "SKILL-DRIFT PROTECTED baseline accepted from the current file for 'Judgment calls you hold'"
+	if code != exitOK || !strings.Contains(out, want) {
+		t.Fatalf("accept run: exit = %d, stdout = %q, stderr = %q, want %q", code, out, errOut, want)
+	}
+	if after := files.files[baselineFile]; after == before {
+		t.Fatalf("baseline unchanged after --accept-baseline (%q)", after)
+	}
+
+	code, out, errOut = runCommand(t, reportArgs(stateDir), nil, goodHome, files)
+	if code != exitOK || strings.Contains(out, "SKILL-DRIFT PROTECTED CHANGED:") {
+		t.Fatalf("run after accepting: exit = %d, stdout = %q, stderr = %q, want no CHANGED line", code, out, errOut)
+	}
+}
+
+func TestRunPhrasesFileFlag(t *testing.T) {
+	files := testFiles()
+	args := append(reportArgs(stateDir), "--phrases-file", "/custom/phrases.txt")
+	code, out, errOut := runCommand(t, args, nil, goodHome, files)
+	if code != exitOK {
+		t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, out, errOut)
+	}
+	if !strings.Contains(out, "phrases file seeded at /custom/phrases.txt (4 phrases)") {
+		t.Fatalf("stdout = %q, want the seed at the flag's path", out)
+	}
+	if _, ok := files.files["/custom/phrases.txt"]; !ok {
+		t.Fatalf("phrases not seeded at the flag's path")
+	}
+	if _, ok := files.files[phrasesFile]; ok {
+		t.Fatalf("seeded %s though --phrases-file named another path", phrasesFile)
+	}
+}
+
+func TestRunPhrasesFileFollowsStateDir(t *testing.T) {
+	files := testFiles()
+	code, out, errOut := runCommand(t, reportArgs("/other-state"), nil, goodHome, files)
+	if code != exitOK {
+		t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, out, errOut)
+	}
+	if !strings.Contains(out, "phrases file seeded at /other-state/skill-drift-protected.txt (4 phrases)") {
+		t.Fatalf("stdout = %q, want the phrases file beside --state-dir", out)
+	}
+}
+
+func TestRunHelpDocumentsTheFlags(t *testing.T) {
+	code, out, errOut := runCommand(t, []string{"--help"}, nil, goodHome, testFiles())
+	if code != exitOK {
+		t.Fatalf("--help exit = %d, want %d (stdout %q, stderr %q)", code, exitOK, out, errOut)
+	}
+	for _, want := range []string{"-phrases-file", "skill-drift-protected.txt", "-accept-baseline"} {
+		if !strings.Contains(errOut, want) {
+			t.Fatalf("--help output = %q, want it to mention %q", errOut, want)
+		}
 	}
 }
 
