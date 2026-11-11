@@ -24,8 +24,14 @@ type Options struct {
 	Budget int
 	// StaleDays is the age in days after which a dated note is trimming bait.
 	StaleDays int
-	// StateDir holds the protected-section hash baseline.
+	// StateDir holds the protected-phrases file and the section hash baseline.
 	StateDir string
+	// PhrasesFile is the file the protected phrases are read from, one phrase
+	// per line; it is seeded on first run.
+	PhrasesFile string
+	// AcceptBaseline rewrites the protected-section hash from the current file
+	// after a reviewed change.
+	AcceptBaseline bool
 	// Town is the town root live facts are read from.
 	Town string
 	// OMConfig is the om configuration file the backend fact reads.
@@ -33,8 +39,8 @@ type Options struct {
 }
 
 // FS is the filesystem the report touches: the live facts and the skill file
-// are read through it, and the baseline and its state directory are written
-// through it, so a test can see every read and write.
+// are read through it, and the phrases file, the baseline and their state
+// directory are written through it, so a test can see every read and write.
 type FS interface {
 	ReadFile(path string) ([]byte, error)
 	WriteFile(path string, data []byte, perm fs.FileMode) error
@@ -54,12 +60,21 @@ type Store interface {
 	Path() string
 }
 
+// Phrases reads the protected phrases, one per line. Read reports whether the
+// file exists so a first run can seed it.
+type Phrases interface {
+	Read() (phrases []string, exists bool, err error)
+	Write(phrases []string) error
+	Path() string
+}
+
 // Deps are the world the report reads; Now is the injected clock.
 type Deps struct {
-	FS    FS
-	Rigs  RigLister
-	Store Store
-	Now   time.Time
+	FS      FS
+	Rigs    RigLister
+	Store   Store
+	Phrases Phrases
+	Now     time.Time
 }
 
 // Defaults resolves the flag defaults from the environment the shell script
@@ -75,6 +90,7 @@ func Defaults(env func(string) string, home string) (Options, error) {
 	}
 	o.SkillFile = pick(env, "SKILL_FILE", o.SkillFile)
 	o.StateDir = pick(env, "GT_WATCH_STATE", o.StateDir)
+	o.PhrasesFile = filepath.Join(o.StateDir, "skill-drift-protected.txt")
 	o.Town = pick(env, "GT_TOWN", o.Town)
 	var err error
 	if o.Budget, err = pickInt(env, "SKILL_BUDGET", o.Budget); err != nil {

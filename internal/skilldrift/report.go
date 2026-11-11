@@ -6,7 +6,7 @@ package skilldrift
 // passes a failed check as agreement and the command still exits 0.
 func Report(text string, o Options, d Deps) []string {
 	out := []string{Size(text, o.Budget)}
-	out = append(out, Protected(text, d.Store)...)
+	out = append(out, Protected(text, d.Phrases, d.Store, o.AcceptBaseline)...)
 	out = append(out, Facts(text, o, d.FS, d.Rigs, d.Now)...)
 	out = append(out, Trim(text, d.Now, o.StaleDays)...)
 	return out

@@ -7,13 +7,14 @@
 // whenever the report is printed, including when the baseline or a live fact
 // cannot be read or written, because those lines say unchecked. It exits 2 for
 // a usage error (a bad flag or environment value, no home directory) and when
-// the skill file cannot be read.
+// the skill file cannot be read; --help exits 0.
 //
-// Class: operator tool. Owner: overseer. Reads: the skill file, the town's settings/config.json, the om backend config and `gt rig list`. Writes: the protected-section hash baseline at <state-dir>/skill-protected.sha (default ~/gt/.runtime/gt-watch-state), creating the state directory when it is missing.
+// Class: operator tool. Owner: overseer. Reads: the skill file, the protected-phrases file, the town's settings/config.json, the om backend config and `gt rig list`. Writes: the protected-phrases file at <state-dir>/skill-drift-protected.txt when it is missing, and the protected-section hash baseline at <state-dir>/skill-protected.sha (default ~/gt/.runtime/gt-watch-state), creating the state directory when it is missing; --accept-baseline rewrites the baseline from the current file.
 package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -57,16 +58,28 @@ func run(args []string, getenv func(string) string, home func() (string, error),
 	file := flags.String("file", opts.SkillFile, "skill file to report on (env SKILL_FILE)")
 	budget := flags.Int("budget", opts.Budget, "byte budget (env SKILL_BUDGET)")
 	staleDays := flags.Int("stale-days", opts.StaleDays, "days before a dated note is stale (env SKILL_STALE_DAYS)")
-	stateDir := flags.String("state-dir", opts.StateDir, "directory holding the protected-section baseline (env GT_WATCH_STATE)")
+	stateDir := flags.String("state-dir", opts.StateDir, "directory holding the protected phrases and section baseline (env GT_WATCH_STATE)")
+	phrasesFile := flags.String("phrases-file", opts.PhrasesFile, "file of protected phrases, one per line; seeded on first run (default <state-dir>/skill-drift-protected.txt)")
+	acceptBaseline := flags.Bool("accept-baseline", false, "rewrite the 'Judgment calls you hold' section hash after a reviewed change")
 	town := flags.String("town", opts.Town, "town root the live facts are read from (env GT_TOWN)")
 	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return exitOK
+		}
 		return exitRefused
 	}
+	set := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { set[f.Name] = true })
 
 	opts.SkillFile = *file
 	opts.Budget = *budget
 	opts.StaleDays = *staleDays
 	opts.StateDir = *stateDir
+	opts.AcceptBaseline = *acceptBaseline
+	opts.PhrasesFile = *phrasesFile
+	if !set["phrases-file"] {
+		opts.PhrasesFile = filepath.Join(opts.StateDir, "skill-drift-protected.txt")
+	}
 	opts.Town = *town
 
 	text, err := files.ReadFile(opts.SkillFile)
@@ -75,10 +88,11 @@ func run(args []string, getenv func(string) string, home func() (string, error),
 	}
 
 	deps := skilldrift.Deps{
-		FS:    files,
-		Rigs:  rigs,
-		Store: skilldrift.NewFileStore(files, filepath.Join(opts.StateDir, "skill-protected.sha")),
-		Now:   now,
+		FS:      files,
+		Rigs:    rigs,
+		Store:   skilldrift.NewFileStore(files, filepath.Join(opts.StateDir, "skill-protected.sha")),
+		Phrases: skilldrift.NewFilePhrases(files, opts.PhrasesFile),
+		Now:     now,
 	}
 	lines := skilldrift.Report(string(text), opts, deps)
 	fmt.Fprintln(stdout, strings.Join(lines, "\n"))

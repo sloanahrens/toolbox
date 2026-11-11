@@ -10,10 +10,11 @@ func TestReportRunsEveryCheck(t *testing.T) {
 	text := fullText + "Updated 2026-11-01\n" + "2026-11-01 " + strings.Repeat("x", 160) + "\n"
 	files := fakeFS{files: baseFiles()}
 	deps := Deps{
-		FS:    files,
-		Rigs:  fakeRigs{out: rigOutput("a", "b", "c", "d", "e")},
-		Store: NewFileStore(files, baselinePath),
-		Now:   trimNow(),
+		FS:      files,
+		Rigs:    fakeRigs{out: rigOutput("a", "b", "c", "d", "e")},
+		Store:   NewFileStore(files, baselinePath),
+		Phrases: NewFilePhrases(files, phrasesPath),
+		Now:     trimNow(),
 	}
 
 	lines := Report(text, testOptions(), deps)
@@ -21,6 +22,7 @@ func TestReportRunsEveryCheck(t *testing.T) {
 		t.Fatalf("first line = %q, want a SIZE line", lines)
 	}
 	for _, want := range []string{
+		"SKILL-DRIFT PROTECTED phrases file seeded at " + phrasesPath + " (4 phrases)",
 		"SKILL-DRIFT PROTECTED baseline written from the current file for 'Judgment calls you hold'",
 		"SKILL-DRIFT FACTS seat cap ok (6)",
 		"SKILL-DRIFT FACTS om backend ok (default)",
@@ -36,17 +38,19 @@ func TestReportRunsEveryCheck(t *testing.T) {
 	}
 
 	again := Report(text, testOptions(), deps)
-	if !contains(again, "SKILL-DRIFT PROTECTED ok (6 phrases, section hash unchanged)") {
+	if !contains(again, "SKILL-DRIFT PROTECTED ok (4 phrases, section hash unchanged)") {
 		t.Fatalf("second report = %q, want the unchanged-baseline line", again)
 	}
 }
 
 func TestReportKeepsCheckingWhenBaselineFails(t *testing.T) {
+	files := fakeFS{files: baseFiles()}
 	deps := Deps{
-		FS:    fakeFS{files: baseFiles()},
-		Rigs:  fakeRigs{out: rigOutput("a", "b", "c", "d", "e")},
-		Store: &fakeStore{readErr: errors.New("boom")},
-		Now:   trimNow(),
+		FS:      files,
+		Rigs:    fakeRigs{out: rigOutput("a", "b", "c", "d", "e")},
+		Store:   &fakeStore{readErr: errors.New("boom")},
+		Phrases: NewFilePhrases(files, phrasesPath),
+		Now:     trimNow(),
 	}
 	lines := Report(fullText, testOptions(), deps)
 	if !contains(lines, "SKILL-DRIFT PROTECTED unchecked: cannot read the baseline "+baselinePath+": boom") {
