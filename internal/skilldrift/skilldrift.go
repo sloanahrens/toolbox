@@ -1,14 +1,15 @@
 // Package skilldrift reports drift in the /gastown skill file: its size
 // against a budget, the phrases and section it must keep, claims that live
 // state can contradict, and lines worth trimming. It is the Go port of the
-// operator's skill-drift shell report and keeps that report's four line
-// prefixes (SIZE, PROTECTED, FACTS, TRIM). Every check is a pure function
-// over the skill text; the clock, the files live facts come from and the
-// rig lister are injected.
+// operator's skill-drift shell report; its lines carry the prefixes SIZE,
+// PROTECTED, FACTS and TRIM (the shell report wrote FACT for the facts lines).
+// Every check is a pure function over the skill text; the clock, the
+// filesystem and the rig lister are injected.
 package skilldrift
 
 import (
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -31,9 +32,13 @@ type Options struct {
 	OMConfig string
 }
 
-// FS is the read side of the filesystem the live facts come from.
+// FS is the filesystem the report touches: the live facts and the skill file
+// are read through it, and the baseline and its state directory are written
+// through it, so a test can see every read and write.
 type FS interface {
 	ReadFile(path string) ([]byte, error)
+	WriteFile(path string, data []byte, perm fs.FileMode) error
+	MkdirAll(path string, perm fs.FileMode) error
 }
 
 // RigLister returns the raw output of `gt rig list` for a town.

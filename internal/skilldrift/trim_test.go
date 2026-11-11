@@ -33,6 +33,15 @@ func TestTrimDatedNotes(t *testing.T) {
 	}
 }
 
+func TestTrimYearlessDateNamesTheAssumedYear(t *testing.T) {
+	line := "11-01 " + strings.Repeat("x", 160)
+	want := fmt.Sprintf("SKILL-DRIFT TRIM dated 2026-11-01 (10d old, year 2026 assumed), line 1, %d bytes: %s",
+		runeLen(line), truncate(line, 70))
+	if lines := Trim(line, trimNow(), 7); !contains(lines, want) {
+		t.Fatalf("report = %q, want it to contain %q", lines, want)
+	}
+}
+
 func TestTrimDatedNoteAtTheLengthBoundary(t *testing.T) {
 	line := "2026-11-01 " + strings.Repeat("x", 149) // exactly 160 characters
 	if got := runeLen(line); got != 160 {
@@ -70,6 +79,19 @@ func TestTrimLargestLineIsTruncated(t *testing.T) {
 	want := "SKILL-DRIFT TRIM largest line 1, 80 bytes: " + strings.Repeat("z", 70)
 	if !contains(lines, want) {
 		t.Fatalf("report = %q, want it to contain %q", lines, want)
+	}
+}
+
+func TestTrimDuplicateHeadingKeepsCounting(t *testing.T) {
+	text := strings.Join([]string{
+		"## A", "aaaa",
+		"## B", "bb",
+		"## A", "aaaa",
+	}, "\n")
+	lines := Trim(text, trimNow(), 7)
+	want := "SKILL-DRIFT TRIM biggest sections: A 20; B 8"
+	if got := lines[len(lines)-1]; got != want {
+		t.Fatalf("sections line = %q, want %q (a repeated heading must not reset its count)", got, want)
 	}
 }
 

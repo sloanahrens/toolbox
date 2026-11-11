@@ -23,7 +23,8 @@ var rigNumbers = map[string]int{
 
 // Facts checks the claims live state can contradict: the seat cap, the om
 // backend model, the rig count and the Updated date. A source that cannot be
-// read is reported as unchecked, never as agreement.
+// read, or that holds nothing the check can compare, is reported as unchecked,
+// never as agreement.
 func Facts(text string, o Options, files FS, rigs RigLister, now time.Time) []string {
 	out := []string{factsSeatCap(text, o, files), factsOMBackend(text, o, files), factsRigCount(text, o, rigs)}
 	if line := factsUpdated(text, now); line != "" {
@@ -36,7 +37,7 @@ func factsSeatCap(text string, o Options, files FS) string {
 	path := filepath.Join(o.Town, "settings", "config.json")
 	raw, err := files.ReadFile(path)
 	if err != nil {
-		return fmt.Sprintf("SKILL-DRIFT FACT seat cap unchecked: cannot read %s: %v", path, err)
+		return fmt.Sprintf("SKILL-DRIFT FACTS seat cap unchecked: cannot read %s: %v", path, err)
 	}
 	var cfg struct {
 		PolecatPool struct {
@@ -45,21 +46,21 @@ func factsSeatCap(text string, o Options, files FS) string {
 		} `json:"polecat_pool"`
 	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return fmt.Sprintf("SKILL-DRIFT FACT seat cap unchecked: %s is not valid JSON: %v", path, err)
+		return fmt.Sprintf("SKILL-DRIFT FACTS seat cap unchecked: %s is not valid JSON: %v", path, err)
 	}
 	cap := cfg.PolecatPool.MaxSeats
 	if cap == nil {
 		cap = cfg.PolecatPool.MaxOverflow
 	}
 	if cap == nil {
-		return "SKILL-DRIFT FACT seat cap unchecked: settings/config.json states neither polecat_pool.max_seats nor polecat_pool.max_overflow"
+		return "SKILL-DRIFT FACTS seat cap unchecked: settings/config.json states neither polecat_pool.max_seats nor polecat_pool.max_overflow"
 	}
 
 	claims := seatCapClaims(text)
 	if len(claims) == 0 || (len(claims) == 1 && claims[0] == strconv.Itoa(*cap)) {
-		return fmt.Sprintf("SKILL-DRIFT FACT seat cap ok (%d)", *cap)
+		return fmt.Sprintf("SKILL-DRIFT FACTS seat cap ok (%d)", *cap)
 	}
-	return fmt.Sprintf("SKILL-DRIFT FACT seat cap: settings say max_overflow %d, the skill says %s", *cap, strings.Join(claims, ","))
+	return fmt.Sprintf("SKILL-DRIFT FACTS seat cap: settings say max_overflow %d, the skill says %s", *cap, strings.Join(claims, ","))
 }
 
 // seatCapClaims lists, sorted as the shell report sorted them, every seat cap
@@ -80,13 +81,13 @@ func seatCapClaims(text string) []string {
 func factsOMBackend(text string, o Options, files FS) string {
 	raw, err := files.ReadFile(o.OMConfig)
 	if err != nil {
-		return fmt.Sprintf("SKILL-DRIFT FACT om backend unchecked: cannot read %s: %v", o.OMConfig, err)
+		return fmt.Sprintf("SKILL-DRIFT FACTS om backend unchecked: cannot read %s: %v", o.OMConfig, err)
 	}
 	var cfg struct {
 		Backend []string `json:"backend"`
 	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return fmt.Sprintf("SKILL-DRIFT FACT om backend unchecked: %s is not valid JSON: %v", o.OMConfig, err)
+		return fmt.Sprintf("SKILL-DRIFT FACTS om backend unchecked: %s is not valid JSON: %v", o.OMConfig, err)
 	}
 	sonnet := strings.Contains(strings.Join(cfg.Backend, " "), "sonnet")
 	says := strings.Contains(text, "om reviews run on Claude Sonnet")
@@ -95,20 +96,23 @@ func factsOMBackend(text string, o Options, files FS) string {
 		if sonnet {
 			model = "Sonnet"
 		}
-		return fmt.Sprintf("SKILL-DRIFT FACT om backend ok (%s)", model)
+		return fmt.Sprintf("SKILL-DRIFT FACTS om backend ok (%s)", model)
 	}
 	if sonnet {
-		return "SKILL-DRIFT FACT om backend: config is Sonnet, the skill does not state the Sonnet exception"
+		return "SKILL-DRIFT FACTS om backend: config is Sonnet, the skill does not state the Sonnet exception"
 	}
-	return "SKILL-DRIFT FACT om backend: config is not Sonnet, the skill states the Sonnet exception"
+	return "SKILL-DRIFT FACTS om backend: config is not Sonnet, the skill states the Sonnet exception"
 }
 
 func factsRigCount(text string, o Options, rigs RigLister) string {
 	raw, err := rigs.RigList(o.Town)
 	if err != nil {
-		return fmt.Sprintf("SKILL-DRIFT FACT rig count unchecked (%v)", err)
+		return fmt.Sprintf("SKILL-DRIFT FACTS rig count unchecked (%v)", err)
 	}
 	names := parseRigList(raw)
+	if len(names) == 0 {
+		return "SKILL-DRIFT FACTS rig count unchecked: gt rig list named no rig"
+	}
 	intro := text
 	for _, line := range strings.Split(text, "\n") {
 		if strings.HasPrefix(line, "The town at") {
@@ -121,11 +125,11 @@ func factsRigCount(text string, o Options, rigs RigLister) string {
 		word = m[1]
 		said = rigNumbers[strings.ToLower(word)]
 	}
-	if len(names) > 0 && said > 0 && said != len(names) {
-		return fmt.Sprintf("SKILL-DRIFT FACT rig count: gt lists %d (%s), the skill says %s",
+	if said > 0 && said != len(names) {
+		return fmt.Sprintf("SKILL-DRIFT FACTS rig count: gt lists %d (%s), the skill says %s",
 			len(names), strings.Join(names, ","), word)
 	}
-	return fmt.Sprintf("SKILL-DRIFT FACT rig count ok (%d)", len(names))
+	return fmt.Sprintf("SKILL-DRIFT FACTS rig count ok (%d)", len(names))
 }
 
 // parseRigList reads names out of `gt rig list`: a rig line is unindented and
@@ -156,11 +160,11 @@ func factsUpdated(text string, now time.Time) string {
 	}
 	d, err := time.Parse("2006-01-02", m[1])
 	if err != nil {
-		return fmt.Sprintf("SKILL-DRIFT FACT 'Updated %s' is not a valid date; fix the claim", m[1])
+		return fmt.Sprintf("SKILL-DRIFT FACTS 'Updated %s' is not a valid date; fix the claim", m[1])
 	}
 	today := dateOnly(now)
 	if days := int(today.Sub(d).Hours() / 24); days > 2 {
-		return fmt.Sprintf("SKILL-DRIFT FACT 'Updated %s' is %d days old; bump it with any edit", m[1], days)
+		return fmt.Sprintf("SKILL-DRIFT FACTS 'Updated %s' is %d days old; bump it with any edit", m[1], days)
 	}
 	return ""
 }

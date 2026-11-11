@@ -1,13 +1,15 @@
 // Command tb-skill-drift reports drift in the /gastown skill file: its size
 // against a budget, the phrases and section it must keep, claims live state
 // can contradict, and lines worth trimming. It is the Go port of the
-// operator's skill-drift shell report and keeps that report's four prefixes
-// (SIZE, PROTECTED, FACTS, TRIM). Findings do not fail the command: it exits 0
-// whenever the report is printed, and non-zero when the skill file cannot be
-// read, the state directory cannot be made, or the baseline cannot be read or
-// written.
+// operator's skill-drift shell report and prints the prefixes SIZE, PROTECTED,
+// FACTS and TRIM (the shell report wrote FACT for the facts lines). Findings
+// do not fail the command: it exits 0
+// whenever the report is printed, including when the baseline or a live fact
+// cannot be read or written, because those lines say unchecked. It exits 2 for
+// a usage error (a bad flag or environment value, no home directory) and when
+// the skill file cannot be read.
 //
-// Class: operator tool. Owner: overseer. Reads: the skill file, the town's settings/config.json, the om backend config and `gt rig list`. Writes: the protected-section hash baseline in the state directory.
+// Class: operator tool. Owner: overseer. Reads: the skill file, the town's settings/config.json, the om backend config and `gt rig list`. Writes: the protected-section hash baseline at <state-dir>/skill-protected.sha (default ~/gt/.runtime/gt-watch-state), creating the state directory when it is missing.
 package main
 
 import (
@@ -15,6 +17,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -70,20 +73,14 @@ func run(args []string, getenv func(string) string, home func() (string, error),
 	if err != nil {
 		return fail(stderr, "cannot read %s", opts.SkillFile)
 	}
-	if err := os.MkdirAll(opts.StateDir, 0o755); err != nil {
-		return fail(stderr, "cannot create state directory %s: %v", opts.StateDir, err)
-	}
 
 	deps := skilldrift.Deps{
 		FS:    files,
 		Rigs:  rigs,
-		Store: skilldrift.NewFileStore(filepath.Join(opts.StateDir, "skill-protected.sha")),
+		Store: skilldrift.NewFileStore(files, filepath.Join(opts.StateDir, "skill-protected.sha")),
 		Now:   now,
 	}
-	lines, err := skilldrift.Report(string(text), opts, deps)
-	if err != nil {
-		return fail(stderr, "%v", err)
-	}
+	lines := skilldrift.Report(string(text), opts, deps)
 	fmt.Fprintln(stdout, strings.Join(lines, "\n"))
 	return exitOK
 }
@@ -93,10 +90,17 @@ func fail(stderr io.Writer, format string, args ...any) int {
 	return exitRefused
 }
 
-// osFS reads the files the report judges.
+// osFS is the real filesystem the report reads and, for the baseline only,
+// writes.
 type osFS struct{}
 
 func (osFS) ReadFile(path string) ([]byte, error) { return os.ReadFile(path) }
+
+func (osFS) WriteFile(path string, data []byte, perm fs.FileMode) error {
+	return os.WriteFile(path, data, perm)
+}
+
+func (osFS) MkdirAll(path string, perm fs.FileMode) error { return os.MkdirAll(path, perm) }
 
 // execRigs runs `gt rig list` in the town; it is the only process the tool
 // starts, and its output is parsed, never echoed into an error.

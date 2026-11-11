@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -27,8 +27,10 @@ var protectedSection = regexp.MustCompile(`(?ms)^## Judgment calls you hold\n(.*
 
 // Protected checks the phrases every revision must keep and the
 // "Judgment calls you hold" section against the baseline in store. A first
-// run writes the baseline; a changed section is reported, not rewritten.
-func Protected(text string, store Store) ([]string, error) {
+// run writes the baseline from the current file; a changed section is
+// reported, not rewritten. A baseline that cannot be read or written is
+// reported as unchecked, never as agreement.
+func Protected(text string, store Store) []string {
 	var out []string
 	missing := 0
 	for _, phrase := range requiredPhrases {
@@ -43,27 +45,26 @@ func Protected(text string, store Store) ([]string, error) {
 
 	h := sectionHash(text)
 	old, exists, err := store.Read()
-	if err != nil {
-		return nil, fmt.Errorf("read protected baseline %s: %w", store.Path(), err)
-	}
-	written := false
 	switch {
+	case err != nil:
+		return append(out, fmt.Sprintf(
+			"SKILL-DRIFT PROTECTED unchecked: cannot read the baseline %s: %v", store.Path(), err))
 	case !exists:
 		if err := store.Write(h); err != nil {
-			return nil, fmt.Errorf("write protected baseline %s: %w", store.Path(), err)
+			return append(out, fmt.Sprintf(
+				"SKILL-DRIFT PROTECTED unchecked: cannot write the baseline %s: %v", store.Path(), err))
 		}
-		written = true
-		out = append(out, "SKILL-DRIFT PROTECTED baseline written for 'Judgment calls you hold'")
+		return append(out, "SKILL-DRIFT PROTECTED baseline written from the current file for 'Judgment calls you hold'")
 	case old != h:
 		out = append(out, fmt.Sprintf(
 			"SKILL-DRIFT PROTECTED CHANGED: the 'Judgment calls you hold' section differs from the baseline; it changes only with Sloan's approval (after approval: delete %s to re-baseline)",
 			store.Path()))
 	}
-	if missing == 0 && exists && !written && old == h {
+	if missing == 0 && old == h {
 		out = append(out, fmt.Sprintf(
 			"SKILL-DRIFT PROTECTED ok (%d phrases, section hash unchanged)", len(requiredPhrases)))
 	}
-	return out, nil
+	return out
 }
 
 // sectionHash hashes the body of the "Judgment calls you hold" section; a
@@ -89,14 +90,15 @@ func pyRepr(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `\'`) + "'"
 }
 
-// FileStore is the baseline file in the state directory.
+// FileStore is the baseline file in the state directory, read and written
+// through the injected filesystem.
 type FileStore struct {
-	path string
+	files FS
+	path  string
 }
 
-// NewFileStore returns the baseline store at path. Write creates nothing: the
-// command makes the state directory first.
-func NewFileStore(path string) *FileStore { return &FileStore{path: path} }
+// NewFileStore returns the baseline store at path on files.
+func NewFileStore(files FS, path string) *FileStore { return &FileStore{files: files, path: path} }
 
 // Path is the baseline file's location, for the report and error text.
 func (s *FileStore) Path() string { return s.path }
@@ -104,7 +106,7 @@ func (s *FileStore) Path() string { return s.path }
 // Read returns the stored hash; a missing baseline is not an error, it tells
 // the caller to write one.
 func (s *FileStore) Read() (string, bool, error) {
-	raw, err := os.ReadFile(s.path)
+	raw, err := s.files.ReadFile(s.path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", false, nil
 	}
@@ -114,7 +116,11 @@ func (s *FileStore) Read() (string, bool, error) {
 	return strings.TrimSpace(string(raw)), true, nil
 }
 
-// Write stores hash, the only write the tool makes against any file.
+// Write stores hash, creating the state directory when it is missing. It is
+// the only write the tool makes against any file.
 func (s *FileStore) Write(hash string) error {
-	return os.WriteFile(s.path, []byte(hash+"\n"), 0o644)
+	if err := s.files.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+		return err
+	}
+	return s.files.WriteFile(s.path, []byte(hash+"\n"), 0o644)
 }

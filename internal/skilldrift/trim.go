@@ -21,6 +21,7 @@ func Trim(text string, now time.Time, staleDays int) []string {
 	type datedLine struct {
 		size, number int
 		date         time.Time
+		assumed      bool
 		prefix       string
 	}
 	var old []datedLine
@@ -31,12 +32,12 @@ func Trim(text string, now time.Time, staleDays int) []string {
 		}
 		newest := dates[0]
 		for _, d := range dates[1:] {
-			if d.After(newest) {
+			if d.date.After(newest.date) {
 				newest = d
 			}
 		}
-		if days := int(today.Sub(newest).Hours() / 24); days > staleDays && runeLen(line) > 160 {
-			old = append(old, datedLine{runeLen(line), i + 1, newest, truncate(line, 70)})
+		if days := int(today.Sub(newest.date).Hours() / 24); days > staleDays && runeLen(line) > 160 {
+			old = append(old, datedLine{runeLen(line), i + 1, newest.date, newest.assumed, truncate(line, 70)})
 		}
 	}
 	sort.Slice(old, func(a, b int) bool {
@@ -58,8 +59,12 @@ func Trim(text string, now time.Time, staleDays int) []string {
 
 	var out []string
 	for _, d := range old {
-		out = append(out, fmt.Sprintf("SKILL-DRIFT TRIM dated %s (%dd old), line %d, %d bytes: %s",
-			d.date.Format("2006-01-02"), int(today.Sub(d.date).Hours()/24), d.number, d.size, d.prefix))
+		year := ""
+		if d.assumed {
+			year = fmt.Sprintf(", year %d assumed", d.date.Year())
+		}
+		out = append(out, fmt.Sprintf("SKILL-DRIFT TRIM dated %s (%dd old%s), line %d, %d bytes: %s",
+			d.date.Format("2006-01-02"), int(today.Sub(d.date).Hours()/24), year, d.number, d.size, d.prefix))
 	}
 
 	type bigLine struct {
@@ -87,11 +92,18 @@ func Trim(text string, now time.Time, staleDays int) []string {
 	return out
 }
 
+// dated is a calendar date a line carries. assumed marks a date written
+// without its year, which is read as today's year.
+type dated struct {
+	date    time.Time
+	assumed bool
+}
+
 // lineDates returns the calendar dates a line carries, keeping only dates in
 // January 1 of today's year through today; an impossible date such as 2026-13-45
 // is not a date and is dropped, as the shell report dropped it.
-func lineDates(line string, today time.Time) []time.Time {
-	var dates []time.Time
+func lineDates(line string, today time.Time) []dated {
+	var dates []dated
 	jan1 := time.Date(today.Year(), 1, 1, 0, 0, 0, 0, time.UTC)
 	for _, m := range lineDate.FindAllStringSubmatch(line, -1) {
 		month, err1 := strconv.Atoi(m[2])
@@ -104,7 +116,7 @@ func lineDates(line string, today time.Time) []time.Time {
 			continue
 		}
 		if !d.Before(jan1) && !d.After(today) {
-			dates = append(dates, d)
+			dates = append(dates, dated{date: d, assumed: m[1] == ""})
 		}
 	}
 	return dates
@@ -121,8 +133,8 @@ func topSections(lines []string, n int) []string {
 			current = line
 			if _, seen := size[current]; !seen {
 				order = append(order, current)
+				size[current] = 0
 			}
-			size[current] = 0
 		}
 		if current != "" {
 			size[current] += runeLen(line) + 1
