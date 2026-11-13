@@ -3,9 +3,12 @@
 // can contradict, and lines worth trimming. It is the Go port of the
 // operator's skill-drift shell report and prints the prefixes SIZE, PROTECTED,
 // FACTS and TRIM (the shell report wrote FACT for the facts lines). Findings
-// do not fail the command: it exits 0
+// do not fail the command by default: it exits 0
 // whenever the report is printed, including when the baseline or a live fact
-// cannot be read or written, because those lines say unchecked. It exits 2 for
+// cannot be read or written, because those lines say unchecked. With -strict
+// it exits 1 when a report line names a problem (any line but the ok, written,
+// accepted, seeded and TRIM lines), so a pre-push hook can refuse on the exit
+// status; the report is printed first either way. It exits 2 for
 // a usage error (a bad flag or environment value, no home directory) and when
 // the skill file or the budget file cannot be read or is not a whole number;
 // --help exits 0. The byte budget is -budget when it is given, else the
@@ -33,6 +36,7 @@ import (
 
 const (
 	exitOK       = 0
+	exitProblem  = 1
 	exitRefused  = 2
 	rigListLimit = 30 * time.Second
 )
@@ -65,6 +69,7 @@ func run(args []string, getenv func(string) string, home func() (string, error),
 	stateDir := flags.String("state-dir", opts.StateDir, "directory holding the protected phrases and section baseline (env GT_WATCH_STATE)")
 	phrasesFile := flags.String("phrases-file", opts.PhrasesFile, "file of protected phrases, one per line; seeded on first run (default <state-dir>/skill-drift-protected.txt)")
 	acceptBaseline := flags.Bool("accept-baseline", false, "rewrite the 'Judgment calls you hold' section hash after a reviewed change")
+	strict := flags.Bool("strict", false, "exit 1 when the report has a problem (any line but an ok, written, accepted, seeded or TRIM line)")
 	town := flags.String("town", opts.Town, "town root the live facts are read from (env GT_TOWN)")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -112,6 +117,9 @@ func run(args []string, getenv func(string) string, home func() (string, error),
 	}
 	lines := skilldrift.Report(string(text), opts, deps)
 	fmt.Fprintln(stdout, strings.Join(lines, "\n"))
+	if *strict && skilldrift.HasProblem(lines) {
+		return exitProblem
+	}
 	return exitOK
 }
 
