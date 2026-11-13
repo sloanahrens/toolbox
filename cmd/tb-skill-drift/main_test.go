@@ -265,4 +265,98 @@ func TestRunHelpDocumentsTheFlags(t *testing.T) {
 	}
 }
 
+// defaultBudgetFile is the handbook budget file under goodHome.
+const defaultBudgetFile = "/home/.claude/docs/handbook-budget"
+
+func TestBudgetSourceOnTheSizeLine(t *testing.T) {
+	cases := []struct {
+		name  string
+		args  []string
+		env   map[string]string
+		files map[string]string
+		want  string
+	}{
+		{
+			name:  "file present at the default path",
+			files: map[string]string{defaultBudgetFile: "77\n"},
+			want:  "budget 77 (source: file)",
+		},
+		{
+			name:  "budget-file flag names another path",
+			args:  []string{"--budget-file", "/custom/budget"},
+			files: map[string]string{"/custom/budget": "77"},
+			want:  "budget 77 (source: file)",
+		},
+		{
+			name: "file absent keeps the old default",
+			want: "budget 40960 (source: default)",
+		},
+		{
+			name: "SKILL_BUDGET still sets the default when the file is absent",
+			env:  map[string]string{"SKILL_BUDGET": "5000"},
+			want: "budget 5000 (source: default)",
+		},
+		{
+			name:  "flag given wins, and the file is not read",
+			args:  []string{"--budget", "100"},
+			files: map[string]string{defaultBudgetFile: "forty"},
+			want:  "budget 100 (source: given)",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			files := testFiles()
+			for path, body := range c.files {
+				files.files[path] = body
+			}
+			args := append(reportArgs(stateDir), c.args...)
+			code, out, errOut := runCommand(t, args, c.env, goodHome, files)
+			if code != exitOK || !strings.Contains(out, c.want) {
+				t.Fatalf("exit = %d, stdout = %q, stderr = %q, want %q on the size line", code, out, errOut, c.want)
+			}
+		})
+	}
+}
+
+func TestBudgetFileRefusals(t *testing.T) {
+	cases := []struct {
+		name    string
+		files   func() fakeFS
+		wantErr string
+	}{
+		{
+			name: "file is not a whole number",
+			files: func() fakeFS {
+				f := testFiles()
+				f.files[defaultBudgetFile] = "forty"
+				return f
+			},
+			wantErr: "SKILL-DRIFT ERROR " + defaultBudgetFile + " does not hold a whole number",
+		},
+		{
+			name: "file cannot be read",
+			files: func() fakeFS {
+				f := testFiles()
+				f.errs = map[string]error{defaultBudgetFile: errors.New("permission denied")}
+				return f
+			},
+			wantErr: "SKILL-DRIFT ERROR cannot read " + defaultBudgetFile,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			code, out, errOut := runCommand(t, reportArgs(stateDir), nil, goodHome, c.files())
+			if code != exitRefused {
+				t.Fatalf("exit = %d, want %d (stdout %q)", code, exitRefused, out)
+			}
+			if out != "" {
+				t.Fatalf("stdout = %q, want no report", out)
+			}
+			if !strings.Contains(errOut, c.wantErr) {
+				t.Fatalf("stderr = %q, want it to contain %q", errOut, c.wantErr)
+			}
+		})
+	}
+}
+
 var _ skilldrift.RigLister = fakeRigs{}

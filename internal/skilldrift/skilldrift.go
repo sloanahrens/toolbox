@@ -16,12 +16,18 @@ import (
 	"unicode/utf8"
 )
 
-// Options are the report's inputs; every field but OMConfig is a command flag.
+// Options are the report's inputs; every field but OMConfig and BudgetSource
+// is a command flag.
 type Options struct {
 	// SkillFile is the skill file to report on.
 	SkillFile string
 	// Budget is the byte budget SIZE compares against.
 	Budget int
+	// BudgetSource names where Budget came from: BudgetGiven, BudgetFile or
+	// BudgetDefault.
+	BudgetSource string
+	// BudgetFile is the handbook budget file read when -budget is not given.
+	BudgetFile string
 	// StaleDays is the age in days after which a dated note is trimming bait.
 	StaleDays int
 	// StateDir holds the protected-phrases file and the section hash baseline.
@@ -81,12 +87,14 @@ type Deps struct {
 // read. An empty variable falls back to the default, as ${VAR:-default} does.
 func Defaults(env func(string) string, home string) (Options, error) {
 	o := Options{
-		SkillFile: filepath.Join(home, ".claude", "commands", "gastown.md"),
-		Budget:    40960,
-		StaleDays: 7,
-		StateDir:  filepath.Join(home, "gt", ".runtime", "gt-watch-state"),
-		Town:      filepath.Join(home, "gt"),
-		OMConfig:  filepath.Join(home, ".config", "om", "config.json"),
+		SkillFile:    filepath.Join(home, ".claude", "commands", "gastown.md"),
+		Budget:       40960,
+		BudgetSource: BudgetDefault,
+		BudgetFile:   filepath.Join(home, ".claude", "docs", "handbook-budget"),
+		StaleDays:    7,
+		StateDir:     filepath.Join(home, "gt", ".runtime", "gt-watch-state"),
+		Town:         filepath.Join(home, "gt"),
+		OMConfig:     filepath.Join(home, ".config", "om", "config.json"),
 	}
 	o.SkillFile = pick(env, "SKILL_FILE", o.SkillFile)
 	o.StateDir = pick(env, "GT_WATCH_STATE", o.StateDir)

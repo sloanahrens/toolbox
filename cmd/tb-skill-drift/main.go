@@ -7,9 +7,12 @@
 // whenever the report is printed, including when the baseline or a live fact
 // cannot be read or written, because those lines say unchecked. It exits 2 for
 // a usage error (a bad flag or environment value, no home directory) and when
-// the skill file cannot be read; --help exits 0.
+// the skill file or the budget file cannot be read or is not a whole number;
+// --help exits 0. The byte budget is -budget when it is given, else the
+// handbook budget file when that file exists, else the default; the SIZE line
+// names which one it used.
 //
-// Class: operator tool. Owner: overseer. Reads: the skill file, the protected-phrases file, the town's settings/config.json, the om backend config and `gt rig list`. Writes: the protected-phrases file at <state-dir>/skill-drift-protected.txt when it is missing, and the protected-section hash baseline at <state-dir>/skill-protected.sha (default ~/gt/.runtime/gt-watch-state), creating the state directory when it is missing; --accept-baseline rewrites the baseline from the current file.
+// Class: operator tool. Owner: overseer. Reads: the skill file, the handbook budget file (~/.claude/docs/handbook-budget unless -budget-file names another), the protected-phrases file, the town's settings/config.json, the om backend config and `gt rig list`. Writes: the protected-phrases file at <state-dir>/skill-drift-protected.txt when it is missing, and the protected-section hash baseline at <state-dir>/skill-protected.sha (default ~/gt/.runtime/gt-watch-state), creating the state directory when it is missing; --accept-baseline rewrites the baseline from the current file.
 package main
 
 import (
@@ -56,7 +59,8 @@ func run(args []string, getenv func(string) string, home func() (string, error),
 	flags := flag.NewFlagSet("tb-skill-drift", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	file := flags.String("file", opts.SkillFile, "skill file to report on (env SKILL_FILE)")
-	budget := flags.Int("budget", opts.Budget, "byte budget (env SKILL_BUDGET)")
+	budget := flags.Int("budget", opts.Budget, "byte budget (env SKILL_BUDGET); when given, the budget file is not read")
+	budgetFile := flags.String("budget-file", opts.BudgetFile, "handbook budget file: one whole number, read when -budget is not given")
 	staleDays := flags.Int("stale-days", opts.StaleDays, "days before a dated note is stale (env SKILL_STALE_DAYS)")
 	stateDir := flags.String("state-dir", opts.StateDir, "directory holding the protected phrases and section baseline (env GT_WATCH_STATE)")
 	phrasesFile := flags.String("phrases-file", opts.PhrasesFile, "file of protected phrases, one per line; seeded on first run (default <state-dir>/skill-drift-protected.txt)")
@@ -73,6 +77,18 @@ func run(args []string, getenv func(string) string, home func() (string, error),
 
 	opts.SkillFile = *file
 	opts.Budget = *budget
+	opts.BudgetSource = skilldrift.BudgetGiven
+	if !set["budget"] {
+		opts.BudgetSource = skilldrift.BudgetDefault
+		n, found, err := budgetFromFile(files, *budgetFile)
+		if err != nil {
+			return fail(stderr, "%v", err)
+		}
+		if found {
+			opts.Budget, opts.BudgetSource = n, skilldrift.BudgetFile
+		}
+	}
+	opts.BudgetFile = *budgetFile
 	opts.StaleDays = *staleDays
 	opts.StateDir = *stateDir
 	opts.AcceptBaseline = *acceptBaseline
@@ -97,6 +113,25 @@ func run(args []string, getenv func(string) string, home func() (string, error),
 	lines := skilldrift.Report(string(text), opts, deps)
 	fmt.Fprintln(stdout, strings.Join(lines, "\n"))
 	return exitOK
+}
+
+// budgetFromFile reads the handbook budget file. A missing file is not an
+// error: the caller keeps the default. Any other read failure, and text that
+// is not a whole number, refuse, so the report never runs on a budget the
+// operator did not set.
+func budgetFromFile(files skilldrift.FS, path string) (int, bool, error) {
+	text, err := files.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("cannot read %s", path)
+	}
+	n, err := skilldrift.ParseBudget(string(text), path)
+	if err != nil {
+		return 0, false, err
+	}
+	return n, true, nil
 }
 
 func fail(stderr io.Writer, format string, args ...any) int {
