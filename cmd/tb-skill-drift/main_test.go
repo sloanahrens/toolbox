@@ -71,8 +71,13 @@ func testFiles() fakeFS {
 
 func runCommand(t *testing.T, args []string, env map[string]string, home func() (string, error), files fakeFS) (int, string, string) {
 	t.Helper()
+	return runWithRigs(t, args, env, home, files, fakeRigs{})
+}
+
+func runWithRigs(t *testing.T, args []string, env map[string]string, home func() (string, error), files fakeFS, rigs skilldrift.RigLister) (int, string, string) {
+	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := run(args, func(key string) string { return env[key] }, home, files, fakeRigs{}, testNow, &stdout, &stderr)
+	code := run(args, func(key string) string { return env[key] }, home, files, rigs, testNow, &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -360,3 +365,137 @@ func TestBudgetFileRefusals(t *testing.T) {
 }
 
 var _ skilldrift.RigLister = fakeRigs{}
+
+// cleanRigList is a `gt rig list` with one rig, so the rig count fact agrees
+// with the skill text, which states no count.
+const cleanRigList = "Rigs in /town:\n\n🟢 toolbox\n   Sessions: 1\n   Polecats: 1  Crew: 0\n"
+
+// runReport runs the report with extra flags appended to the state-dir flags.
+func runReport(t *testing.T, extra []string, files fakeFS, rigs string) (int, string, string) {
+	t.Helper()
+	return runWithRigs(t, append(reportArgs(stateDir), extra...), nil, goodHome, files, fakeRigs{out: rigs})
+}
+
+// seededFiles runs the report once, so the baseline and the phrases file exist
+// and the next run reads them back as agreement.
+func seededFiles(t *testing.T) fakeFS {
+	t.Helper()
+	files := testFiles()
+	if code, _, errOut := runReport(t, nil, files, cleanRigList); code != exitOK {
+		t.Fatalf("seeding run: exit = %d, want %d (stderr %q)", code, exitOK, errOut)
+	}
+	return files
+}
+
+func TestRunStrictExitCodes(t *testing.T) {
+	cases := []struct {
+		name    string
+		extra   []string
+		files   func(t *testing.T) fakeFS
+		rigs    string
+		want    int
+		wantOut string
+	}{
+		{
+			name:    "clean report exits 0",
+			extra:   []string{"-strict"},
+			files:   seededFiles,
+			rigs:    cleanRigList,
+			want:    exitOK,
+			wantOut: "SKILL-DRIFT PROTECTED ok (4 phrases, section hash unchanged)",
+		},
+		{
+			name:    "first run writes the baseline and seeds the phrases without failing",
+			extra:   []string{"-strict"},
+			files:   func(*testing.T) fakeFS { return testFiles() },
+			rigs:    cleanRigList,
+			want:    exitOK,
+			wantOut: "SKILL-DRIFT PROTECTED baseline written from the current file",
+		},
+		{
+			name:    "over budget exits 1",
+			extra:   []string{"-strict", "-budget", "10"},
+			files:   seededFiles,
+			rigs:    cleanRigList,
+			want:    exitProblem,
+			wantOut: "SKILL-DRIFT SIZE OVER",
+		},
+		{
+			name:    "over budget without -strict still exits 0",
+			extra:   []string{"-budget", "10"},
+			files:   seededFiles,
+			rigs:    cleanRigList,
+			want:    exitOK,
+			wantOut: "SKILL-DRIFT SIZE OVER",
+		},
+		{
+			name:  "protected phrase missing exits 1",
+			extra: []string{"-strict"},
+			files: func(*testing.T) fakeFS {
+				f := testFiles()
+				f.files[phrasesFile] = "SIGQUIT\nGONE PHRASE\n"
+				return f
+			},
+			rigs:    cleanRigList,
+			want:    exitProblem,
+			wantOut: "SKILL-DRIFT PROTECTED MISSING: 'GONE PHRASE' is gone",
+		},
+		{
+			name:  "judgment-call section changed exits 1",
+			extra: []string{"-strict"},
+			files: func(t *testing.T) fakeFS {
+				f := seededFiles(t)
+				f.files["/skill.md"] = strings.Replace(skillText, "I hold them.", "I hold other things.", 1)
+				return f
+			},
+			rigs:    cleanRigList,
+			want:    exitProblem,
+			wantOut: "SKILL-DRIFT PROTECTED CHANGED",
+		},
+		{
+			name:  "unreadable baseline is unchecked and exits 1",
+			extra: []string{"-strict"},
+			files: func(*testing.T) fakeFS {
+				f := testFiles()
+				f.errs = map[string]error{baselineFile: errors.New("permission denied")}
+				return f
+			},
+			rigs:    cleanRigList,
+			want:    exitProblem,
+			wantOut: "SKILL-DRIFT PROTECTED unchecked: cannot read the baseline " + baselineFile,
+		},
+		{
+			name:    "rig list naming no rig is unchecked and exits 1",
+			extra:   []string{"-strict"},
+			files:   seededFiles,
+			rigs:    "",
+			want:    exitProblem,
+			wantOut: "SKILL-DRIFT FACTS rig count unchecked: gt rig list named no rig",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			code, out, errOut := runReport(t, c.extra, c.files(t), c.rigs)
+			if code != c.want {
+				t.Fatalf("exit = %d, want %d (stdout %q, stderr %q)", code, c.want, out, errOut)
+			}
+			if !strings.Contains(out, c.wantOut) {
+				t.Fatalf("stdout = %q, want the report to contain %q", out, c.wantOut)
+			}
+		})
+	}
+}
+
+// A refusal stays a refusal under -strict: the report never printed, so the
+// strict check never ran, and the command exits 2, not 1.
+func TestRunStrictKeepsRefusalAtTwo(t *testing.T) {
+	code, out, errOut := runWithRigs(t,
+		[]string{"-strict", "--file", "/missing.md", "--town", "/town", "--state-dir", stateDir},
+		nil, goodHome, testFiles(), fakeRigs{out: cleanRigList})
+	if code != exitRefused {
+		t.Fatalf("exit = %d, want %d (stdout %q)", code, exitRefused, out)
+	}
+	if out != "" || !strings.Contains(errOut, "SKILL-DRIFT ERROR cannot read /missing.md") {
+		t.Fatalf("stdout = %q, stderr = %q, want no report and the cannot-read error", out, errOut)
+	}
+}
