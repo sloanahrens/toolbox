@@ -12,7 +12,7 @@ import (
 )
 
 var (
-	seatCapClaim = regexp.MustCompile("`max_overflow` (\\d+)")
+	seatCapClaim = regexp.MustCompile("`(?:max_total|max_overflow)` (\\d+)")
 	rigCountWord = regexp.MustCompile(`(?i)\b(five|six|seven|eight|nine|ten) rigs\b`)
 	updatedDate  = regexp.MustCompile(`Updated (\d{4}-\d{2}-\d{2})`)
 )
@@ -33,34 +33,50 @@ func Facts(text string, o Options, files FS, rigs RigLister, now time.Time) []st
 	return out
 }
 
+// factsSeatCap reads the live cap from the first of polecat_pool.max_total,
+// max_seats and max_overflow that is present, and compares it with the seat
+// caps the skill claims.
 func factsSeatCap(text string, o Options, files FS) string {
 	path := filepath.Join(o.Town, "settings", "config.json")
+	claims := seatCapClaims(text)
 	raw, err := files.ReadFile(path)
 	if err != nil {
+		if len(claims) == 0 {
+			return "SKILL-DRIFT FACTS seat cap ok (no claim)"
+		}
 		return fmt.Sprintf("SKILL-DRIFT FACTS seat cap unchecked: cannot read %s: %v", path, err)
 	}
 	var cfg struct {
 		PolecatPool struct {
+			MaxTotal    *int `json:"max_total"`
 			MaxSeats    *int `json:"max_seats"`
 			MaxOverflow *int `json:"max_overflow"`
 		} `json:"polecat_pool"`
 	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
+		if len(claims) == 0 {
+			return "SKILL-DRIFT FACTS seat cap ok (no claim)"
+		}
 		return fmt.Sprintf("SKILL-DRIFT FACTS seat cap unchecked: %s is not valid JSON: %v", path, err)
 	}
-	cap := cfg.PolecatPool.MaxSeats
+	key, cap := "max_total", cfg.PolecatPool.MaxTotal
 	if cap == nil {
-		cap = cfg.PolecatPool.MaxOverflow
+		key, cap = "max_seats", cfg.PolecatPool.MaxSeats
 	}
 	if cap == nil {
+		key, cap = "max_overflow", cfg.PolecatPool.MaxOverflow
+	}
+	if cap == nil {
+		if len(claims) == 0 {
+			return "SKILL-DRIFT FACTS seat cap ok (no claim)"
+		}
 		return "SKILL-DRIFT FACTS seat cap unchecked: settings/config.json states neither polecat_pool.max_seats nor polecat_pool.max_overflow"
 	}
 
-	claims := seatCapClaims(text)
 	if len(claims) == 0 || (len(claims) == 1 && claims[0] == strconv.Itoa(*cap)) {
 		return fmt.Sprintf("SKILL-DRIFT FACTS seat cap ok (%d)", *cap)
 	}
-	return fmt.Sprintf("SKILL-DRIFT FACTS seat cap: settings say max_overflow %d, the skill says %s", *cap, strings.Join(claims, ","))
+	return fmt.Sprintf("SKILL-DRIFT FACTS seat cap: settings say %s %d, the skill says %s", key, *cap, strings.Join(claims, ","))
 }
 
 // seatCapClaims lists, sorted as the shell report sorted them, every seat cap
