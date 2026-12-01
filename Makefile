@@ -14,6 +14,7 @@ test:
 lint:
 	$(GO) vet ./...
 	test -z "$$(gofmt -l . | tee /dev/stderr)"
+	$(GO) run ./internal/hygiene/cmd/hygienescan
 
 gate: lint test
 

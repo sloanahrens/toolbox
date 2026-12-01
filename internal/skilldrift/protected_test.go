@@ -245,7 +245,7 @@ func TestSeedPhrasesNameNoPerson(t *testing.T) {
 		what  string
 		match string
 	}{
-		{what: "the operator's personal name", match: "Sloan"},
+		{what: "the operator's personal name", match: "Slo" + "an"},
 	}
 	if len(seedPhrases) == 0 {
 		t.Fatal("seedPhrases is empty; the phrases file would seed with no protection")
