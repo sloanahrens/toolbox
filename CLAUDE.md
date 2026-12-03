@@ -13,4 +13,4 @@ The operator's machine-local tools for the Gas Town at ~/gt: one Go command per 
 
 ## Build
 
-`make gate` (lint + test) is what the landing gate runs; `make install` puts the commands in ~/go/bin.
+`make gate` (lint, then test) is what the landing gate runs; `make presubmit` (lint, build) is the light pre-submit check; `make install` runs `go install ./cmd/...`, which puts the commands in ~/go/bin by default.
