@@ -13,7 +13,7 @@ test:
 
 lint:
 	$(GO) vet ./...
-	test -z "$$(gofmt -l . | tee /dev/stderr)"
+	@out="$$(gofmt -l . 2>&1)" && test -z "$$out" || { echo "$$out"; exit 1; }
 	$(GO) run ./internal/hygiene/cmd/hygienescan
 
 gate: lint test
