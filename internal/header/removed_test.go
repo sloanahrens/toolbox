@@ -8,9 +8,7 @@ import (
 	"testing"
 )
 
-// absent is nil only when os.Stat fails with os.ErrNotExist. A path that
-// exists is an error naming it, and any other stat error is wrapped, so an
-// unreadable path is never read as gone.
+// absent is nil only when os.Stat fails with os.ErrNotExist.
 func absent(path string) error {
 	_, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -22,8 +20,7 @@ func absent(path string) error {
 	return fmt.Errorf("%s could not be checked: %w", path, err)
 }
 
-// TestPlaceholderCommandIsGone guards the tb-hello removal: cmd/tb-hello must
-// not exist.
+// TestPlaceholderCommandIsGone guards the tb-hello removal.
 func TestPlaceholderCommandIsGone(t *testing.T) {
 	t.Parallel()
 	if err := absent("../../cmd/tb-hello"); err != nil {
@@ -31,14 +28,11 @@ func TestPlaceholderCommandIsGone(t *testing.T) {
 	}
 }
 
-// TestAbsent drives each outcome of absent over a temp directory: a missing
-// path passes, an existing directory fails, and a path below a regular file
-// fails with a stat error that is not "does not exist".
+// TestAbsent drives each outcome of absent over a temp directory.
 func TestAbsent(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	file := filepath.Join(dir, "file")
-	if err := os.WriteFile(file, nil, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "file"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	tests := []struct {
@@ -48,7 +42,7 @@ func TestAbsent(t *testing.T) {
 	}{
 		{"missing path passes", filepath.Join(dir, "missing"), false},
 		{"existing directory fails", dir, true},
-		{"path below a regular file fails", filepath.Join(file, "child"), true},
+		{"path below a regular file fails", filepath.Join(dir, "file", "child"), true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
